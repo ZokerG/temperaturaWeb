@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP32 — Temperatura</title>
+  <script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #07090f;
+      --surface:   #0e1117;
+      --border:    #1c2333;
+      --border2:   #252f42;
+      --text:      #e2e8f0;
+      --muted:     #4b5a72;
+      --accent:    #3b82f6;
+      --hot:       #f97316;
+      --cold:      #38bdf8;
+      --green:     #22c55e;
+      --red:       #ef4444;
+      --yellow:    #eab308;
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 1.5rem 1rem 3rem;
+      gap: 1.25rem;
+    }
+
+    /* ── Header ── */
+    header {
+      width: 100%;
+      max-width: 960px;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .logo {
+      width: 32px; height: 32px;
+      background: linear-gradient(135deg, var(--accent), #8b5cf6);
+      border-radius: 8px;
+      display: grid; place-items: center;
+      font-size: 1rem;
+    }
+
+    header h1 {
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    header small {
+      font-size: 0.72rem;
+      color: var(--muted);
+      display: block;
+      margin-top: 1px;
+    }
+
+    #pill-conexion {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.3rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      background: rgba(239,68,68,0.15);
+      color: var(--red);
+      border: 1px solid rgba(239,68,68,0.25);
+      transition: all 0.3s;
+    }
+    #pill-conexion.ok {
+      background: rgba(34,197,94,0.12);
+      color: var(--green);
+      border-color: rgba(34,197,94,0.25);
+    }
+    .dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    #pill-conexion.ok .dot { animation: blink 2s infinite; }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+    /* ── Temperatura grande ── */
+    .temp-hero {
+      width: 100%;
+      max-width: 960px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 1.25rem;
+      padding: 2rem 2.5rem;
+      display: flex;
+      align-items: center;
+      gap: 2.5rem;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .temp-hero::before {
+      content: '';
+      position: absolute;
+      top: -60px; right: -60px;
+      width: 220px; height: 220px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(249,115,22,0.08) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    .temp-main {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    .temp-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--muted);
+    }
+
+    .temp-display {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.25rem;
+      line-height: 1;
+    }
+
+    #val-temp {
+      font-size: 5.5rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, #fb923c, #f97316);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      transition: all 0.3s;
+    }
+
+    #val-temp.frio {
+      background: linear-gradient(135deg, #38bdf8, #818cf8);
+      -webkit-background-clip: text;
+      background-clip: text;
+    }
+
+    .temp-unit {
+      font-size: 2rem;
+      font-weight: 300;
+      color: var(--muted);
+      margin-top: 0.6rem;
+    }
+
+    .temp-divider {
+      width: 1px;
+      height: 80px;
+      background: var(--border2);
+      margin: 0 0.5rem;
+    }
+
+    .temp-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+      flex: 1;
+    }
+
+    .meta-item {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+
+    .meta-label {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+    }
+
+    .meta-value {
+      font-size: 1.4rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    #val-voltage { color: #a78bfa; }
+    #val-fahrenheit { color: #60a5fa; }
+
+    /* barra de temperatura */
+    .temp-bar-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      min-width: 120px;
+    }
+
+    .temp-bar-label {
+      font-size: 0.7rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    .temp-bar-track {
+      height: 8px;
+      background: var(--border2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    #temp-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #38bdf8, #fb923c, #ef4444);
+      transition: width 0.5s ease;
+      width: 0%;
+    }
+
+    .temp-bar-scale {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.65rem;
+      color: var(--muted);
+    }
+
+    /* ── Stats row ── */
+    .stats {
+      width: 100%;
+      max-width: 960px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1rem;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 1rem;
+      padding: 1.25rem 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .stat-icon {
+      width: 40px; height: 40px;
+      border-radius: 10px;
+      display: grid; place-items: center;
+      font-size: 1.1rem;
+      flex-shrink: 0;
+    }
+    .stat-icon.max  { background: rgba(249,115,22,0.12); }
+    .stat-icon.min  { background: rgba(56,189,248,0.12); }
+    .stat-icon.avg  { background: rgba(168,85,247,0.12); }
+
+    .stat-info { display: flex; flex-direction: column; gap: 0.15rem; }
+
+    .stat-label {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+    }
+
+    .stat-val {
+      font-size: 1.5rem;
+      font-weight: 700;
+    }
+    .stat-val.max { color: var(--hot); }
+    .stat-val.min { color: var(--cold); }
+    .stat-val.avg { color: #a78bfa; }
+
+    /* ── Gráfica ── */
+    .chart-card {
+      width: 100%;
+      max-width: 960px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 1.25rem;
+      padding: 1.5rem;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1.25rem;
+    }
+
+    .card-title {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .card-badge {
+      font-size: 0.68rem;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      background: rgba(59,130,246,0.12);
+      color: var(--accent);
+      border: 1px solid rgba(59,130,246,0.2);
+    }
+
+    #chart-temp { max-height: 220px; }
+
+    /* ── Log ── */
+    .log-card {
+      width: 100%;
+      max-width: 960px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 1.25rem;
+      padding: 1.5rem;
+    }
+
+    #btn-limpiar {
+      padding: 0.25rem 0.8rem;
+      border-radius: 0.5rem;
+      border: 1px solid var(--border2);
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.75rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    #btn-limpiar:hover { background: var(--border2); color: var(--text); }
+
+    #log-lista {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      max-height: 300px;
+      overflow-y: auto;
+      margin-top: 0.25rem;
+    }
+
+    #log-lista::-webkit-scrollbar { width: 5px; }
+    #log-lista::-webkit-scrollbar-track { background: transparent; }
+    #log-lista::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+
+    .log-row {
+      display: grid;
+      grid-template-columns: 58px 70px 80px 1fr;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.55rem 0.85rem;
+      border-radius: 0.6rem;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      animation: fadeSlide 0.25s ease;
+    }
+    @keyframes fadeSlide { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }
+
+    .log-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    .log-temp {
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .log-temp.hot  { color: var(--hot); }
+    .log-temp.warm { color: var(--yellow); }
+    .log-temp.cool { color: var(--cold); }
+
+    .log-volt { color: #a78bfa; font-variant-numeric: tabular-nums; }
+    .log-raw  { color: var(--muted); font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .log-header-row {
+      display: grid;
+      grid-template-columns: 58px 70px 80px 1fr;
+      gap: 0.75rem;
+      padding: 0 0.85rem 0.5rem;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 0.5rem;
+    }
+
+    #sin-datos {
+      text-align: center;
+      color: var(--muted);
+      padding: 2.5rem 0;
+      font-size: 0.85rem;
+    }
+
+    /* ── Responsive ── */
+    @media (max-width: 600px) {
+      .temp-hero { flex-direction: column; gap: 1.5rem; padding: 1.5rem; }
+      .temp-divider { width: 100%; height: 1px; margin: 0; }
+      .stats { grid-template-columns: 1fr 1fr; }
+      .stats .stat-card:last-child { grid-column: span 2; }
+      #val-temp { font-size: 4rem; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- Header -->
+<header>
+  <div class="logo">🌡</div>
+  <div>
+    <h1>ESP32 Monitor</h1>
+    <small>temperatura/datos · HiveMQ Cloud</small>
+  </div>
+  <div id="pill-conexion">
+    <span class="dot"></span>
+    <span id="pill-texto">Desconectado</span>
+  </div>
+</header>
+
+<!-- Hero temperatura -->
+<div class="temp-hero">
+  <div class="temp-main">
+    <div class="temp-label">Temperatura actual</div>
+    <div class="temp-display">
+      <div id="val-temp">--.-</div>
+      <div class="temp-unit">°C</div>
+    </div>
+  </div>
+
+  <div class="temp-divider"></div>
+
+  <div class="temp-meta">
+    <div class="meta-item">
+      <div class="meta-label">Fahrenheit</div>
+      <div class="meta-value" id="val-fahrenheit">--.- °F</div>
+    </div>
+    <div class="meta-item">
+      <div class="meta-label">Voltaje</div>
+      <div class="meta-value" id="val-voltage">-.--- V</div>
+    </div>
+  </div>
+
+  <div class="temp-bar-wrap">
+    <div class="temp-bar-label">Escala 0 – 100 °C</div>
+    <div class="temp-bar-track">
+      <div id="temp-bar-fill"></div>
+    </div>
+    <div class="temp-bar-scale">
+      <span>0°</span><span>25°</span><span>50°</span><span>75°</span><span>100°</span>
+    </div>
+    <div style="font-size:0.68rem;color:var(--muted);margin-top:0.25rem;" id="val-ultima">Sin datos</div>
+  </div>
+</div>
+
+<!-- Stats -->
+<div class="stats">
+  <div class="stat-card">
+    <div class="stat-icon max">🔥</div>
+    <div class="stat-info">
+      <div class="stat-label">Máxima</div>
+      <div class="stat-val max" id="val-max">--.- °C</div>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-icon min">❄️</div>
+    <div class="stat-info">
+      <div class="stat-label">Mínima</div>
+      <div class="stat-val min" id="val-min">--.- °C</div>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-icon avg">〜</div>
+    <div class="stat-info">
+      <div class="stat-label">Promedio (60 pts)</div>
+      <div class="stat-val avg" id="val-avg">--.- °C</div>
+    </div>
+  </div>
+</div>
+
+<!-- Gráfica -->
+<div class="chart-card">
+  <div class="card-header">
+    <div class="card-title">Historial de temperatura</div>
+    <div class="card-badge" id="badge-pts">0 puntos</div>
+  </div>
+  <canvas id="chart-temp"></canvas>
+</div>
+
+<!-- Log -->
+<div class="log-card">
+  <div class="card-header">
+    <div class="card-title">Últimas lecturas</div>
+    <button id="btn-limpiar">Limpiar</button>
+  </div>
+  <div class="log-header-row">
+    <span>Hora</span><span>Temp</span><span>Voltaje</span><span>Raw</span>
+  </div>
+  <div id="log-lista">
+    <div id="sin-datos">Esperando datos del ESP32...</div>
+  </div>
+</div>
+
+<script>
+const socket = io();
+
+const pillConexion = document.getElementById('pill-conexion');
+const pillTexto    = document.getElementById('pill-texto');
+const valTemp      = document.getElementById('val-temp');
+const valFahr      = document.getElementById('val-fahrenheit');
+const valVolt      = document.getElementById('val-voltage');
+const valUltima    = document.getElementById('val-ultima');
+const barFill      = document.getElementById('temp-bar-fill');
+const valMax       = document.getElementById('val-max');
+const valMin       = document.getElementById('val-min');
+const valAvg       = document.getElementById('val-avg');
+const badgePts     = document.getElementById('badge-pts');
+const logLista     = document.getElementById('log-lista');
+const sinDatos     = document.getElementById('sin-datos');
+
+// ── Chart ────────────────────────────────────────────────────────────────────
+const MAX = 60;
+const labels = [], temps = [], volts = [];
+let statsMax = -Infinity, statsMin = Infinity;
+
+const chart = new Chart(document.getElementById('chart-temp'), {
+  type: 'line',
+  data: {
+    labels,
+    datasets: [
+      {
+        label: 'Temp (°C)',
+        data: temps,
+        borderColor: '#f97316',
+        backgroundColor: 'rgba(249,115,22,0.08)',
+        borderWidth: 2,
+        pointRadius: 0,
+        tension: 0.35,
+        fill: true,
+        yAxisID: 'yT',
+      },
+      {
+        label: 'Voltaje (V)',
+        data: volts,
+        borderColor: '#a78bfa',
+        backgroundColor: 'transparent',
+        borderWidth: 1.5,
+        pointRadius: 0,
+        tension: 0.35,
+        fill: false,
+        yAxisID: 'yV',
+        borderDash: [4, 3],
+      }
+    ]
+  },
+  options: {
+    animation: false,
+    responsive: true,
+    interaction: { mode: 'index', intersect: false },
+    scales: {
+      x: {
+        ticks: { color: '#4b5a72', maxTicksLimit: 8, font: { size: 10 } },
+        grid: { color: '#1c2333' }
+      },
+      yT: {
+        position: 'left',
+        ticks: { color: '#f97316', font: { size: 10 }, callback: v => v.toFixed(1) + '°' },
+        grid: { color: '#1c2333' }
+      },
+      yV: {
+        position: 'right',
+        ticks: { color: '#a78bfa', font: { size: 10 }, callback: v => v.toFixed(2) + 'V' },
+        grid: { display: false }
+      }
+    },
+    plugins: {
+      legend: {
+        labels: { color: '#94a3b8', font: { size: 11 }, boxWidth: 14 }
+      },
+      tooltip: {
+        backgroundColor: '#0e1117',
+        borderColor: '#1c2333',
+        borderWidth: 1,
+        titleColor: '#94a3b8',
+        bodyColor: '#e2e8f0',
+      }
+    }
+  }
+});
+
+// ── Socket.IO ────────────────────────────────────────────────────────────────
+socket.on('connect', () => {
+  pillConexion.classList.add('ok');
+  pillTexto.textContent = 'Conectado';
+});
+
+socket.on('disconnect', () => {
+  pillConexion.classList.remove('ok');
+  pillTexto.textContent = 'Desconectado';
+});
+
+socket.on('temperatura', (data) => {
+  const tc   = parseFloat(data.temperature ?? data.temp_c ?? data.temp ?? NaN);
+  const volt = parseFloat(data.voltage ?? data.volt ?? NaN);
+  if (isNaN(tc)) return;
+
+  const tf = tc * 9 / 5 + 32;
+  const hora = new Date().toLocaleTimeString('es-CO', { hour12: false });
+
+  // Hero
+  valTemp.textContent = tc.toFixed(1);
+  valTemp.className   = tc >= 40 ? '' : 'frio';
+  valFahr.textContent = tf.toFixed(1) + ' °F';
+  if (!isNaN(volt)) valVolt.textContent = volt.toFixed(3) + ' V';
+  valUltima.textContent = 'Actualizado: ' + hora;
+  barFill.style.width = Math.min(100, Math.max(0, tc)).toFixed(1) + '%';
+
+  // Stats
+  if (sinDatos) sinDatos.remove();
+  if (tc > statsMax) { statsMax = tc; valMax.textContent = tc.toFixed(1) + ' °C'; }
+  if (tc < statsMin) { statsMin = tc; valMin.textContent = tc.toFixed(1) + ' °C'; }
+
+  // Chart
+  labels.push(hora);
+  temps.push(tc);
+  if (!isNaN(volt)) volts.push(volt); else volts.push(null);
+  if (labels.length > MAX) { labels.shift(); temps.shift(); volts.shift(); }
+
+  const sum = temps.reduce((a, b) => a + b, 0);
+  valAvg.textContent = (sum / temps.length).toFixed(1) + ' °C';
+  badgePts.textContent = temps.length + ' puntos';
+  chart.update();
+
+  // Log row
+  const tempClass = tc >= 50 ? 'hot' : tc >= 30 ? 'warm' : 'cool';
+  const raw = JSON.stringify(data).replace(/"timestamp":"[^"]+"(,)?/g, '').replace(/^{|}$/g, '');
+  const row = document.createElement('div');
+  row.className = 'log-row';
+  row.innerHTML = `
+    <span class="log-time">${hora}</span>
+    <span class="log-temp ${tempClass}">${tc.toFixed(2)} °C</span>
+    <span class="log-volt">${isNaN(volt) ? '—' : volt.toFixed(3) + ' V'}</span>
+    <span class="log-raw">${raw}</span>
+  `;
+  logLista.insertBefore(row, logLista.firstChild);
+  if (logLista.children.length > 120) logLista.removeChild(logLista.lastChild);
+});
+
+// ── Limpiar ──────────────────────────────────────────────────────────────────
+document.getElementById('btn-limpiar').addEventListener('click', () => {
+  logLista.innerHTML = '<div id="sin-datos">Esperando datos del ESP32...</div>';
+  labels.length = temps.length = volts.length = 0;
+  statsMax = -Infinity; statsMin = Infinity;
+  valMax.textContent = valMin.textContent = valAvg.textContent = '--.- °C';
+  badgePts.textContent = '0 puntos';
+  chart.update();
+});
+</script>
+</body>
+</html>
